@@ -19,14 +19,36 @@ spec:
       labels:
         app: openeo-web-editor
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        # nginx-unprivileged runs as uid/gid 101.
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: web-editor
-          image: ghcr.io/eurac-research-institute-for-eo/openeo-web-editor:eurac-main
-          # Always pull so a freshly-built :eurac-main is picked up on rollout
-          # (the API's IfNotPresent caused stale-tag issues — avoid that here).
-          imagePullPolicy: Always
+          # Pin an immutable CalVer tag (YYYY.MM.DD-<short-sha>) taken from the
+          # build-editor job summary; never the moving :eurac-main pointer. A
+          # rollout is then an explicit tag bump, and rollback is reverting it.
+          # NOTE: this manifest requires an image built from the hardened
+          # Dockerfile (non-root nginx on port 8080) - older tags listen on 80.
+          image: ghcr.io/eurac-research-institute-for-eo/openeo-web-editor:REPLACE-WITH-CALVER-TAG
+          imagePullPolicy: IfNotPresent
           ports:
-            - containerPort: 80
+            - name: http
+              containerPort: 8080
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          # nginx-unprivileged keeps its pid file and temp paths under /tmp.
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           resources:
             requests:
               cpu: 10m
@@ -37,9 +59,13 @@ spec:
           readinessProbe:
             httpGet:
               path: /editor/
-              port: 80
+              port: http
             initialDelaySeconds: 3
             periodSeconds: 10
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
 ---
 apiVersion: v1
 kind: Service
@@ -54,7 +80,7 @@ spec:
   ports:
     - name: http
       port: 80
-      targetPort: 80
+      targetPort: http
 ---
 # Dedicated ingress for the /editor path on the existing host. Kept separate
 # from the API's openeo-ingress so the two can be managed independently.
