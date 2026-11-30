@@ -21,8 +21,21 @@ RUN sed -i "s#serverUrl: '[^']*'#serverUrl: '${OPENEO_SERVER_URL}'#" config.js
 RUN npm install
 RUN npm run build
 
-# Copy build folder and run with nginx
-FROM nginx:1.28.0-alpine
+# Copy build folder and run with nginx.
+# nginx-unprivileged runs as uid/gid 101 and listens on 8080 instead of 80, so
+# the container needs no root and no NET_BIND_SERVICE capability. Pinned to the
+# nginx mainline minor (nginx's recommended branch); bump deliberately.
+FROM nginxinc/nginx-unprivileged:1.31-alpine
+
+# Pick up Alpine security fixes published after the base image was built.
+USER root
+RUN apk upgrade --no-cache
 # Serve under /editor/ to match publicPath, with SPA fallback so deep links work.
-COPY --from=build /src/openeo-web-editor/dist /usr/share/nginx/html/editor
-COPY nginx-editor.conf /etc/nginx/conf.d/default.conf
+# Static content and config stay owned by root: nginx only needs to read them.
+COPY --from=build --chown=root:root /src/openeo-web-editor/dist /usr/share/nginx/html/editor
+COPY --chown=root:root nginx-editor.conf /etc/nginx/conf.d/default.conf
+
+EXPOSE 8080
+
+# Numeric UID:GID so Kubernetes runAsNonRoot can verify it.
+USER 101:101
